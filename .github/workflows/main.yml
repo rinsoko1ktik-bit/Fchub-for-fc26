@@ -494,9 +494,16 @@ jobs:
       - name: Toolchain + GoldHEN SDK
         run: |
           sudo apt-get update && sudo apt-get install -y clang lld
-          curl -fL -o oo.tar.gz https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest/download/OpenOrbis.PS4.Toolchain.Linux.tar.gz
+          URL=$(curl -sL https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest | jq -r '[.assets[].browser_download_url | select(endswith(".tar.gz"))][0] // empty')
+          [ -n "$URL" ] || URL=https://github.com/StevenMiller123/OpenOrbis-PS4-Toolchain/releases/latest/download/openorbis_toolchain.tar.gz
+          echo "Toolchain URL: $URL"
+          curl -fL -o oo.tar.gz "$URL"
           mkdir -p oo && tar -xzf oo.tar.gz -C oo
-          echo "OO_PS4_TOOLCHAIN=$(find $PWD/oo -maxdepth 3 -name PS4Toolchain | head -1)" >> $GITHUB_ENV
+          GP4=$(find $PWD/oo -path '*bin/linux/create-gp4' | head -1)
+          [ -n "$GP4" ] || { echo "create-gp4 not found in toolchain"; find oo -maxdepth 3; exit 1; }
+          TC=$(dirname $(dirname $(dirname "$GP4")))
+          chmod -R +x "$TC/bin/linux"
+          echo "OO_PS4_TOOLCHAIN=$TC" >> $GITHUB_ENV
           git clone --depth 1 https://github.com/GoldHEN/GoldHEN_Plugins_SDK goldhen-sdk
       - name: Build PRX (official GoldHEN SDK)
         run: |
@@ -523,9 +530,16 @@ jobs:
       - name: Toolchain
         run: |
           sudo apt-get update && sudo apt-get install -y clang lld
-          curl -fL -o oo.tar.gz https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest/download/OpenOrbis.PS4.Toolchain.Linux.tar.gz
+          URL=$(curl -sL https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest | jq -r '[.assets[].browser_download_url | select(endswith(".tar.gz"))][0] // empty')
+          [ -n "$URL" ] || URL=https://github.com/StevenMiller123/OpenOrbis-PS4-Toolchain/releases/latest/download/openorbis_toolchain.tar.gz
+          echo "Toolchain URL: $URL"
+          curl -fL -o oo.tar.gz "$URL"
           mkdir -p oo && tar -xzf oo.tar.gz -C oo
-          echo "OO_PS4_TOOLCHAIN=$(find $PWD/oo -maxdepth 3 -name PS4Toolchain | head -1)" >> $GITHUB_ENV
+          GP4=$(find $PWD/oo -path '*bin/linux/create-gp4' | head -1)
+          [ -n "$GP4" ] || { echo "create-gp4 not found in toolchain"; find oo -maxdepth 3; exit 1; }
+          TC=$(dirname $(dirname $(dirname "$GP4")))
+          chmod -R +x "$TC/bin/linux"
+          echo "OO_PS4_TOOLCHAIN=$TC" >> $GITHUB_ENV
       - name: Build eboot
         run: make -C app
       - name: Package PKG
