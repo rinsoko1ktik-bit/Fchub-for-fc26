@@ -477,7 +477,7 @@ jobs:
             behavior in ways online services can flag.
           FCHUB_EOF
       - run: |
-          pip install pillow --break-system-packages
+          python3 -m pip install pillow
           cd app && python3 ../tools/gen_assets.py && python3 ../tools/gen_font.py src/font.h
       - uses: actions/upload-artifact@v4
         with: { name: fchub-src, path: ., retention-days: 14 }
