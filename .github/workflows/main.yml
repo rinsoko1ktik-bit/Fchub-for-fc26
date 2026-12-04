@@ -113,7 +113,7 @@ jobs:
           	mkdir -p build
           	clang $(CFLAGS) -o build/main.o src/main.c
           	ld.lld $(LDFLAGS) build/main.o -o build/helix.elf
-          	$(OO_PS4_TOOLCHAIN)/bin/linux/create-fself -in=build/helix.elf -out=build/eboot.bin --paid 0x3800000000000011
+          	$(OO_PS4_TOOLCHAIN)/bin/linux/create-fself -in=build/helix.elf -out=build/helix.oelf --eboot build/eboot.bin --paid 0x3800000000000011
           FCHUB_EOF
           cat > plugin/main.c <<'FCHUB_EOF'
           // FC Hub GoldHEN plugin: file redirection for FC 26 mods.
@@ -493,7 +493,7 @@ jobs:
         with: { name: fchub-src }
       - name: Toolchain + GoldHEN SDK
         run: |
-          sudo apt-get update && sudo apt-get install -y clang lld
+          sudo apt-get update && sudo apt-get install -y clang lld llvm
           URL=$(curl -sL https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest | jq -r '[.assets[].browser_download_url | select(endswith(".tar.gz"))][0] // empty')
           [ -n "$URL" ] || URL=https://github.com/StevenMiller123/OpenOrbis-PS4-Toolchain/releases/latest/download/openorbis_toolchain.tar.gz
           echo "Toolchain URL: $URL"
