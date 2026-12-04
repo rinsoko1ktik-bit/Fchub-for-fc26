@@ -105,8 +105,8 @@ jobs:
           cat > app/Makefile <<'FCHUB_EOF'
           # Needs OO_PS4_TOOLCHAIN (OpenOrbis). Match flags to the toolchain's SDL2 sample if linking differs.
           SERVER_IP ?= 127.0.0.1
-          CFLAGS = -cc1 -triple x86_64-pc-freebsd-elf -munwind-tables -fuse-init-array -emit-obj \
-           -I$(OO_PS4_TOOLCHAIN)/include -I$(OO_PS4_TOOLCHAIN)/include/SDL2 -DSERVER_IP='"$(SERVER_IP)"'
+          CFLAGS = --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -isysroot $(OO_PS4_TOOLCHAIN) \
+           -isystem $(OO_PS4_TOOLCHAIN)/include -isystem $(OO_PS4_TOOLCHAIN)/include/SDL2 -DSERVER_IP='"$(SERVER_IP)"'
           LDFLAGS = -m elf_x86_64 -pie --script $(OO_PS4_TOOLCHAIN)/link.x --eh-frame-hdr -L$(OO_PS4_TOOLCHAIN)/lib \
            $(OO_PS4_TOOLCHAIN)/lib/crt1.o -lc -lkernel -lSDL2 -lSceVideoOut -lSceAudioOut -lSceUserService -lScePad -lSceSysmodule
           all:
@@ -505,14 +505,22 @@ jobs:
           chmod -R +x "$TC/bin/linux"
           echo "OO_PS4_TOOLCHAIN=$TC" >> $GITHUB_ENV
           git clone --depth 1 https://github.com/GoldHEN/GoldHEN_Plugins_SDK goldhen-sdk
+          git clone --depth 1 --recurse-submodules https://github.com/GoldHEN/GoldHEN_Plugins_Repository plugins-repo
+          echo "GOLDHEN_SDK=$PWD/goldhen-sdk" >> $GITHUB_ENV
       - name: Build PRX (official GoldHEN SDK)
         run: |
-          mkdir -p goldhen-sdk/source
-          cp plugin/main.c goldhen-sdk/source/main.c
-          cd goldhen-sdk
-          export OO_PS4_TOOLCHAIN="$OO_PS4_TOOLCHAIN"
-          make NAME=fchub || make
-          find . -name '*.prx' -exec cp {} ../fchub.prx \; -quit
+          export GOLDHEN_SDK="$PWD/goldhen-sdk"
+          make -C goldhen-sdk
+          echo "--- plugins-repo layout ---"; ls plugins-repo; find plugins-repo -name plugin_common.h
+          T=$(find plugins-repo -maxdepth 2 -type d -name 'plugin_template' | head -1)
+          [ -n "$T" ] || { echo "plugin_template folder not found"; exit 1; }
+          M=$(find "$T" -name main.c | head -1)
+          echo "template: $T  main: $M"
+          cp plugin/main.c "$M"
+          make -C "$T"
+          P=$(find plugins-repo -name 'plugin_template.prx' -o -name '*.prx' | head -1)
+          [ -n "$P" ] || { echo "no .prx produced"; find plugins-repo -newer plugin/main.c -type f | head -50; exit 1; }
+          cp "$P" fchub.prx
       - uses: actions/upload-artifact@v4
         with: { name: fchub-plugin, path: fchub.prx }
   app-pkg:
