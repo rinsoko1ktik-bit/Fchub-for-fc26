@@ -132,7 +132,13 @@ jobs:
           #define MOD_ROOT      "/data/fchub/mods/"
           #define MAX_ENTRIES   1024
 
-          attr_module_hidden module_info_t g_module_info = { .name = "fchub" };
+          #ifndef attr_public
+          #define attr_public __attribute__((visibility("default")))
+          #endif
+          attr_public const char *g_pluginName = "fchub";
+          attr_public const char *g_pluginDesc = "FC Hub - FC 26 mod loader";
+          attr_public const char *g_pluginAuth = "zokii";
+          attr_public uint32_t g_pluginVersion = 0x00000100;
 
           typedef struct { char suffix[256]; char file[512]; } entry_t;
           static entry_t g_table[MAX_ENTRIES];
@@ -195,16 +201,17 @@ jobs:
           }
 
           HOOK_INIT(sceKernelOpen);
-          static int open_hook(const char *path, int flags, int mode) {
+          static int sceKernelOpen_hook(const char *path, int flags, int mode) {
             char redirected[1024];
             if ((flags & 0x3) == 0 /* O_RDONLY */ && resolve(path, redirected, sizeof redirected))
               return HOOK_CONTINUE(sceKernelOpen, int (*)(const char *, int, int), redirected, flags, mode);
             return HOOK_CONTINUE(sceKernelOpen, int (*)(const char *, int, int), path, flags, mode);
           }
 
-          int32_t plugin_load(int32_t argc, const char **argv) { (void)argc; (void)argv;
+          attr_public int32_t plugin_load(int32_t argc, const char **argv) { (void)argc; (void)argv;
+            NotifyStatic(TEX_ICON_SYSTEM, "FC hub loaded successful by\nzokii :)");
             load_table(); HOOK(sceKernelOpen); return 0; }
-          int32_t plugin_unload(int32_t argc, const char **argv) { (void)argc; (void)argv; return 0; }
+          attr_public int32_t plugin_unload(int32_t argc, const char **argv) { (void)argc; (void)argv; return 0; }
           FCHUB_EOF
           cat > plugin/config.ini <<'FCHUB_EOF'
           ; FC Hub does not need manual offsets: it hooks via the official GoldHEN SDK
@@ -559,6 +566,7 @@ jobs:
           if [ -d ../repo/mods ]; then python3 ../tools/fchub_convert.py ../repo/mods pkg/mods; else echo -n > pkg/mods/redirect.txt; fi
           cd pkg && FILES=$(find . -type f ! -name '*.gp4' | sed 's|^\./||' | tr '\n' ' ')
           "$OO_PS4_TOOLCHAIN"/bin/linux/create-gp4 -out fchub.gp4 --content-id=IV0000-FCHB00001_00-FCHUB00000000000 --files "$FILES"
+          echo "--- files ---"; echo "$FILES"; echo "--- gp4 ---"; cat fchub.gp4
           "$OO_PS4_TOOLCHAIN"/bin/linux/PkgTool.Core pkg_build fchub.gp4 .
       - uses: actions/upload-artifact@v4
         with: { name: fchub-pkg, path: app/pkg/*.pkg }
