@@ -23,6 +23,7 @@ jobs:
           #include <dirent.h>
           #include <sys/stat.h>
           #include "font.h"
+          #include "logo.h"
           #define W 1920
           #define H 1080
           #define BTN_X 0
@@ -30,6 +31,11 @@ jobs:
           enum { MENU, INFO, DONE };
           static SDL_Renderer *R; static SDL_Texture *ftex; static SDL_AudioDeviceID sfx; static Uint8 *wv[2]; static Uint32 wl[2];
           static int scr = MENU, sel = 0, copied = 0, installing = 0, run = 1; static char status[200], cur[80]; static float t0, sw = 0;
+          static SDL_Texture *ltex;
+          static void logo_init(void) {
+            SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, LOGO_W, LOGO_H, 32, SDL_PIXELFORMAT_RGBA32);
+            if (!s) return; memcpy(s->pixels, LOGO, LOGO_W * LOGO_H * 4);
+            ltex = SDL_CreateTextureFromSurface(R, s); if (ltex) SDL_SetTextureBlendMode(ltex, SDL_BLENDMODE_BLEND); SDL_FreeSurface(s); }
           static float now(void) { return SDL_GetTicks() / 1000.0f - t0; }
           static void font_init(void) {
             SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, FONT_W, FONT_H, 32, SDL_PIXELFORMAT_RGBA32);
@@ -46,10 +52,10 @@ jobs:
               for (int r = 380; r > 0; r -= 40) rect(cx - r, cy - r / 2, r * 2, r, 20 + i * 12, 40, 120 + i * 20, 6); }
             for (int i = 0; i < 240; i++) { int l = 1 + i % 3, x = (i * 977) % W, y = (int)(i * 613 + t * 12 * l) % H, c = 90 + l * 50 + (int)(40 * sinf(t * 2 + i)); SDL_SetRenderDrawColor(R, c, c, 255, 255); SDL_RenderDrawPoint(R, x, y); }
             float k = fminf(t / 1.2f, 1); int px = W - 330, py = 300;                      // orbiting planet (top-right)
-            rect(px - 50, py - 50, 100, 100, 110, 150, 255, 255);
+            if (ltex) { SDL_Rect lg = {px - 110, py - 110, 220, 220}; SDL_RenderCopy(R, ltex, NULL, &lg); } else rect(px - 50, py - 50, 100, 100, 110, 150, 255, 255);
             for (int j = 0; j < 80; j++) { float a = t * 1.3f - j * 0.05f; SDL_SetRenderDrawColor(R, 80, 170, 255, (Uint8)(230 - j * 2.8f)); SDL_Rect q = {px + (int)(cosf(a) * 200 * k) - 3, py + (int)(sinf(a) * 70 * k) - 3, 6, 6}; SDL_RenderFillRect(R, &q); }
             int ua = (int)(255 * fminf(t / 0.8f, 1)); int pu = 200 + (int)(55 * sinf(t * 2));
-            text(100, 70, 7, 120, 180, pu, ua, "FC HUB"); text(104, 190, 2, 150, 170, 220, ua, "FC 26 mod loader for GoldHEN");
+            text(100, 70, 7, 120, 180, pu, ua, "FC HUB"); text(104, 190, 2, 150, 170, 220, ua, "FC 26 mod loader for GoldHEN"); text(104, 235, 2, 120, 200, 255, ua, "by zokii");
             if (installing) {
               rect(300, 420, 1320, 260, 24, 34, 80, 230); text(340, 450, 3, 255, 255, 255, 255, "Installing...");
               char b[120]; snprintf(b, 120, "%d files  %s", copied, cur); text(340, 530, 2, 180, 210, 255, 255, b);
@@ -90,7 +96,7 @@ jobs:
           int main(void) {
             SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK); SDL_Window *w = SDL_CreateWindow("FC Hub", 0, 0, W, H, 0);
             R = SDL_CreateRenderer(w, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC); SDL_SetRenderDrawBlendMode(R, SDL_BLENDMODE_BLEND); SDL_JoystickOpen(0);
-            font_init(); SDL_AudioSpec sp; const char *f[2] = {"/app0/assets/startup.wav", "/app0/assets/select.wav"};
+            font_init(); logo_init(); SDL_AudioSpec sp; const char *f[2] = {"/app0/assets/startup.wav", "/app0/assets/select.wav"};
             for (int i = 0; i < 2; i++) SDL_LoadWAV(f[i], &sp, &wv[i], &wl[i]); sfx = SDL_OpenAudioDevice(NULL, 0, &sp, NULL, 0); if (sfx) SDL_PauseAudioDevice(sfx, 0);
             t0 = SDL_GetTicks() / 1000.0f; snd(0); SDL_Event e;
             while (run) {
@@ -278,21 +284,73 @@ jobs:
           open(out, "wb").write(b"\0PSF" + struct.pack("<IIII", 0x101, ko, do, len(keys)) + idx + kt + dt)
           FCHUB_EOF
           cat > tools/gen_assets.py <<'FCHUB_EOF'
-          # Generates icon0.png (512x512), pic1.png (1920x1080) and 3 wav sounds into assets/
-          from PIL import Image, ImageDraw, ImageFilter
+          # Generates icon0.png (512x512), pic1.png (1920x1080) and the wav sounds into assets/
+          from PIL import Image, ImageDraw, ImageFilter, ImageFont
           import math, wave, struct, random, os
           os.makedirs("assets", exist_ok=True)
-          S = 512; im = Image.new("RGB", (S, S), (8, 10, 24)); d = ImageDraw.Draw(im)
-          for r in range(260, 0, -4):
-              c = int(10 + (260 - r) * 0.12); d.ellipse((S/2 - r, S/2 - r, S/2 + r, S/2 + r), fill=(c // 2, c, min(255, c * 3)))
-          glow = Image.new("RGB", (S, S), (0, 0, 0)); ImageDraw.Draw(glow).ellipse((60, 190, 452, 322), outline=(80, 170, 255), width=14)
-          glow = glow.filter(ImageFilter.GaussianBlur(10)); im.paste(glow, (0, 0), glow.convert("L"))
-          d = ImageDraw.Draw(im); d.ellipse((176, 176, 336, 336), fill=(120, 160, 255))
-          d.ellipse((60, 190, 452, 322), outline=(150, 210, 255), width=6); d.ellipse((400, 200, 430, 230), fill=(255, 255, 255))
-          im.save("assets/icon0.png")
-          bg = Image.new("RGB", (1920, 1080), (5, 8, 22)); b = ImageDraw.Draw(bg); random.seed(1)
-          for _ in range(300): b.point((random.randrange(1920), random.randrange(1080)), fill=(200, 220, 255))
-          bg.save("assets/pic1.png")
+          FONTS = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+                   "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf"]
+          def font(sz):
+              for p in FONTS:
+                  if os.path.exists(p): return ImageFont.truetype(p, sz)
+              try: return ImageFont.load_default(size=sz)
+              except TypeError: return ImageFont.load_default()
+          def glow_ellipse(size, box, color, width, blur):
+              g = Image.new("RGBA", size, (0, 0, 0, 0)); ImageDraw.Draw(g).ellipse(box, outline=color + (255,), width=width)
+              return g.filter(ImageFilter.GaussianBlur(blur))
+          def orbit_layer(size, cx, cy, rx, ry, angle, color, width):
+              L = Image.new("RGBA", size, (0, 0, 0, 0)); d = ImageDraw.Draw(L)
+              d.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), outline=color + (255,), width=width)
+              return L.rotate(angle, center=(cx, cy), resample=Image.BICUBIC)
+          def planet(size, cx, cy, r):
+              L = Image.new("RGBA", size, (0, 0, 0, 0)); d = ImageDraw.Draw(L)
+              for i in range(r, 0, -2):
+                  t = i / r; k = 1 - t
+                  d.ellipse((cx - i - k * r * 0.25, cy - i - k * r * 0.25, cx + i - k * r * 0.25, cy + i - k * r * 0.25),
+                            fill=(int(70 + 150 * k), int(110 + 120 * k), int(255 - 30 * t), 255))
+              return L
+          def icon(S):
+              base = Image.new("RGBA", (S, S), (6, 9, 24, 255)); d = ImageDraw.Draw(base)
+              for r in range(int(S * 0.72), 0, -3):
+                  c = (int(14 + (S * 0.72 - r) * 0.11), int(26 + (S * 0.72 - r) * 0.2), int(70 + (S * 0.72 - r) * 0.42))
+                  d.ellipse((S / 2 - r, S * 0.42 - r, S / 2 + r, S * 0.42 + r), fill=c)
+              random.seed(7)
+              for _ in range(int(S * 0.25)):
+                  x, y = random.randrange(S), random.randrange(S); v = random.randrange(130, 255); d.point((x, y), fill=(v, v, 255, 255))
+              cx, cy = S / 2, S * 0.40
+              back = orbit_layer((S, S), cx, cy, S * 0.43, S * 0.13, -18, (60, 150, 255), max(3, S // 60))
+              base = Image.alpha_composite(base, back.filter(ImageFilter.GaussianBlur(S / 60)))
+              base = Image.alpha_composite(base, planet((S, S), cx, cy, int(S * 0.19)))
+              front = orbit_layer((S, S), cx, cy, S * 0.43, S * 0.13, -18, (170, 220, 255), max(2, S // 110))
+              mask = Image.new("L", (S, S), 0); ImageDraw.Draw(mask).rectangle((0, int(cy), S, S), fill=255)
+              front.putalpha(Image.composite(front.getchannel("A"), Image.new("L", (S, S), 0), mask))
+              base = Image.alpha_composite(base, front)
+              d = ImageDraw.Draw(base); f = font(int(S * 0.20)); t = "FC HUB"
+              w = d.textlength(t, font=f); x, y = (S - w) / 2, S * 0.69
+              sh = Image.new("RGBA", (S, S), (0, 0, 0, 0)); ImageDraw.Draw(sh).text((x, y), t, font=f, fill=(70, 160, 255, 255))
+              base = Image.alpha_composite(base, sh.filter(ImageFilter.GaussianBlur(S / 55)))
+              d = ImageDraw.Draw(base); d.text((x, y), t, font=f, fill=(255, 255, 255, 255))
+              f2 = font(int(S * 0.058)); t2 = "by zokii"; w2 = d.textlength(t2, font=f2)
+              d.text(((S - w2) / 2, S * 0.90), t2, font=f2, fill=(150, 190, 255, 255))
+              return base
+          big = icon(1024).resize((512, 512), Image.LANCZOS).convert("RGB"); big.save("assets/icon0.png")
+          W, H = 1920, 1080
+          bg = Image.new("RGBA", (W, H), (4, 6, 18, 255))
+          for (cx, cy, r, col) in [(420, 300, 700, (30, 60, 170)), (1500, 780, 760, (70, 30, 150)), (1100, 160, 520, (20, 100, 190))]:
+              g = Image.new("RGBA", (W, H), (0, 0, 0, 0)); ImageDraw.Draw(g).ellipse((cx - r, cy - r, cx + r, cy + r), fill=col + (110,))
+              bg = Image.alpha_composite(bg, g.filter(ImageFilter.GaussianBlur(220)))
+          random.seed(1); sd = ImageDraw.Draw(bg)
+          for _ in range(520):
+              v = random.randrange(110, 255); x, y = random.randrange(W), random.randrange(H)
+              sd.point((x, y), fill=(v, v, 255, 255))
+              if v > 235: sd.ellipse((x - 1, y - 1, x + 1, y + 1), fill=(255, 255, 255, 255))
+          bg = Image.alpha_composite(bg, orbit_layer((W, H), 1380, 470, 640, 170, -18, (80, 160, 255), 4).filter(ImageFilter.GaussianBlur(2)))
+          ic = icon(560); rm = Image.new("L", (2240, 2240), 0); ImageDraw.Draw(rm).rounded_rectangle((0, 0, 2239, 2239), radius=440, fill=255)
+          ic.putalpha(rm.resize((560, 560), Image.LANCZOS)); bg.alpha_composite(ic, (1380 - 280, 470 - 250))
+          td = ImageDraw.Draw(bg)
+          td.text((120, 700), "FC HUB", font=font(190), fill=(255, 255, 255, 255))
+          td.text((128, 910), "FC 26 mod loader for GoldHEN  -  by zokii", font=font(46), fill=(150, 190, 255, 255))
+          bg.convert("RGB").save("assets/pic1.png")
           def tone(fn, notes, vol=0.4):
               w = wave.open(fn, "w"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
               for f, t in notes:
@@ -304,6 +362,19 @@ jobs:
           tone("assets/startup.wav", [(392, .15), (523, .15), (659, .15), (784, .5)])
           tone("assets/message.wav", [(880, .08), (1175, .12)])
           tone("assets/select.wav", [(660, .05)])
+          FCHUB_EOF
+          cat > tools/gen_logo.py <<'FCHUB_EOF'
+          # Generates src/logo.h: 160x160 RGBA (rounded corners) taken from assets/icon0.png, used in the app UI
+          from PIL import Image, ImageDraw
+          import sys
+          out = sys.argv[1] if len(sys.argv) > 1 else "src/logo.h"
+          N = 160
+          im = Image.open("assets/icon0.png").convert("RGBA").resize((N, N), Image.LANCZOS)
+          m = Image.new("L", (N * 4, N * 4), 0); ImageDraw.Draw(m).rounded_rectangle((0, 0, N * 4 - 1, N * 4 - 1), radius=N * 4 // 5 // 2, fill=255)
+          im.putalpha(m.resize((N, N), Image.LANCZOS))
+          with open(out, "w") as o:
+              o.write("#define LOGO_W %d\n#define LOGO_H %d\nstatic const unsigned char LOGO[]={" % (N, N))
+              o.write(",".join(str(v) for v in im.tobytes())); o.write("};\n")
           FCHUB_EOF
           cat > tools/converter_src.html <<'FCHUB_EOF'
           <!DOCTYPE html>
@@ -485,7 +556,7 @@ jobs:
           FCHUB_EOF
       - run: |
           python3 -m pip install pillow
-          cd app && python3 ../tools/gen_assets.py && python3 ../tools/gen_font.py src/font.h
+          cd app && python3 ../tools/gen_assets.py && python3 ../tools/gen_font.py src/font.h && python3 ../tools/gen_logo.py src/logo.h
       - uses: actions/upload-artifact@v4
         with: { name: fchub-src, path: ., retention-days: 14 }
       - uses: actions/upload-artifact@v4
@@ -524,9 +595,11 @@ jobs:
           M=$(find "$T" -name main.c | head -1)
           echo "template: $T  main: $M"
           cp plugin/main.c "$M"
+          mkdir -p plugins-repo/bin/plugins/elf_final plugins-repo/bin/plugins/prx_final
           make -C "$T"
-          P=$(find plugins-repo -name 'plugin_template.prx' -o -name '*.prx' | head -1)
-          [ -n "$P" ] || { echo "no .prx produced"; find plugins-repo -newer plugin/main.c -type f | head -50; exit 1; }
+          P=$(find plugins-repo/bin -name '*.prx' | head -1)
+          [ -n "$P" ] || { echo "no .prx produced"; find plugins-repo/bin -type f | head -50; exit 1; }
+          echo "built: $P"; ls -l "$P"
           cp "$P" fchub.prx
       - uses: actions/upload-artifact@v4
         with: { name: fchub-plugin, path: fchub.prx }
@@ -566,6 +639,17 @@ jobs:
           if [ -d ../repo/mods ]; then python3 ../tools/fchub_convert.py ../repo/mods pkg/mods; else echo -n > pkg/mods/redirect.txt; fi
           cd pkg && FILES=$(find . -type f ! -name '*.gp4' | sed 's|^\./||' | tr '\n' ' ')
           "$OO_PS4_TOOLCHAIN"/bin/linux/create-gp4 -out fchub.gp4 --content-id=IV0000-FCHB00001_00-FCHUB00000000000 --files "$FILES"
+          python3 - <<'PYEOF'
+          import xml.etree.ElementTree as ET
+          t = ET.parse("fchub.gp4"); r = t.getroot(); rd = r.find("rootdir")
+          for f in r.find("files"):
+              node = rd
+              for part in f.get("targ_path").split("/")[:-1]:
+                  nxt = next((c for c in node.findall("dir") if c.get("targ_name") == part), None)
+                  if nxt is None: nxt = ET.SubElement(node, "dir", {"targ_name": part})
+                  node = nxt
+          t.write("fchub.gp4", encoding="utf-8", xml_declaration=True)
+          PYEOF
           echo "--- files ---"; echo "$FILES"; echo "--- gp4 ---"; cat fchub.gp4
           "$OO_PS4_TOOLCHAIN"/bin/linux/PkgTool.Core pkg_build fchub.gp4 .
       - uses: actions/upload-artifact@v4
