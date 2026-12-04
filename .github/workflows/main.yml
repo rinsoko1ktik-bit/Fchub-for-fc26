@@ -145,6 +145,12 @@ jobs:
           attr_public const char *g_pluginDesc = "FC Hub - FC 26 mod loader";
           attr_public const char *g_pluginAuth = "zokii";
           attr_public uint32_t g_pluginVersion = 0x00000100;
+          #ifndef attr_module_hidden
+          #define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
+          #endif
+          // entry points the SDK's crtprx.c (_init/_fini) links against - required by every GoldHEN plugin
+          attr_module_hidden int32_t module_start(size_t argc, const void *args) { (void)argc; (void)args; return 0; }
+          attr_module_hidden int32_t module_stop(size_t argc, const void *args) { (void)argc; (void)args; return 0; }
 
           typedef struct { char suffix[256]; char file[512]; } entry_t;
           static entry_t g_table[MAX_ENTRIES];
