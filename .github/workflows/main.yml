@@ -345,24 +345,73 @@ jobs:
               L.alpha_composite(hl)
               return L
 
+          def shield_pts(cx, y0, y1, hw, n=60):
+              # flat top with small corner cut, straight upper sides, curved taper to a point
+              pts = [(cx - hw, y0 + hw * 0.10), (cx - hw * 0.86, y0), (cx + hw * 0.86, y0), (cx + hw, y0 + hw * 0.10)]
+              right = []
+              for i in range(1, n + 1):
+                  t = i / n
+                  if t < 0.38: k = 1.0
+                  else: k = math.cos((t - 0.38) / 0.62 * math.pi / 2) ** 0.85
+                  right.append((cx + hw * k, y0 + hw * 0.10 + (y1 - y0 - hw * 0.10) * t))
+              pts += right
+              pts += [(2 * cx - x, y) for (x, y) in reversed(right)]
+              return pts
+
+          def vgrad(S, c1, c2, y0, y1):
+              g = Image.new("RGBA", (S, S))
+              gd = ImageDraw.Draw(g)
+              for y in range(S):
+                  t = min(1, max(0, (y - y0) / max(1, y1 - y0)))
+                  gd.line((0, y, S, y), fill=tuple(int(c1[i] + (c2[i] - c1[i]) * t) for i in range(3)) + (255,))
+              return g
+
           def icon(S):
-              base = Image.new("RGBA", (S, S), (5, 8, 20, 255)); d = ImageDraw.Draw(base)
-              for r in range(int(S * 0.75), 0, -3):
-                  f = 1 - r / (S * 0.75)
-                  c = (int(10 + f * 18), int(16 + f * 30), int(34 + f * 70))
-                  d.ellipse((S / 2 - r, S * 0.40 - r * 0.9, S / 2 + r, S * 0.40 + r * 0.9), fill=c)
-              cx, cy, r = S / 2, S * 0.40, int(S * 0.27)
-              ring = orbit_layer((S, S), cx, cy, S * 0.46, S * 0.12, -16, (70, 160, 255), max(3, S // 70))
-              base = Image.alpha_composite(base, ring.filter(ImageFilter.GaussianBlur(S / 160)))
-              ball = soccer_ball((S, S), cx, cy, r)
-              base = Image.alpha_composite(base, ball)
-              front = orbit_layer((S, S), cx, cy, S * 0.46, S * 0.12, -16, (190, 225, 255), max(2, S // 130))
-              mask = Image.new("L", (S, S), 0); ImageDraw.Draw(mask).rectangle((0, int(cy), S, S), fill=255)
-              front.putalpha(Image.composite(front.getchannel("A"), Image.new("L", (S, S), 0), mask))
-              base = Image.alpha_composite(base, front)
-              d = ImageDraw.Draw(base); f = font(int(S * 0.165)); t = "FC HUB"
-              w = d.textlength(t, font=f); x, y = (S - w) / 2, S * 0.76
-              sh = Image.new("RGBA", (S, S), (0, 0, 0, 0)); ImageDraw.Draw(sh).text((x, y), t, font=f, fill=(70, 160, 255, 255))
+              SS = 2
+              base = Image.new("RGBA", (S, S), (4, 7, 18, 255)); d = ImageDraw.Draw(base)
+              for r in range(int(S * 0.78), 0, -3):
+                  f = 1 - r / (S * 0.78)
+                  d.ellipse((S / 2 - r, S * 0.40 - r, S / 2 + r, S * 0.40 + r), fill=(int(8 + f * 10), int(14 + f * 28), int(32 + f * 60)))
+              cx = S / 2; y0, y1, hw = S * 0.07, S * 0.74, S * 0.34
+              # glow behind crest
+              gl = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+              ImageDraw.Draw(gl).polygon(shield_pts(cx, y0, y1, hw), fill=(60, 220, 190, 200))
+              base = Image.alpha_composite(base, gl.filter(ImageFilter.GaussianBlur(S / 28)))
+              # crest border (cyan -> green gradient)
+              m = Image.new("L", (S * SS, S * SS), 0)
+              ImageDraw.Draw(m).polygon([(x * SS, y * SS) for x, y in shield_pts(cx, y0, y1, hw)], fill=255)
+              m = m.resize((S, S), Image.LANCZOS)
+              border = vgrad(S, (70, 190, 255), (90, 255, 170), int(y0), int(y1)); border.putalpha(m)
+              base = Image.alpha_composite(base, border)
+              # inner dark panel
+              b = S * 0.022
+              m2 = Image.new("L", (S * SS, S * SS), 0)
+              ImageDraw.Draw(m2).polygon([(x * SS, y * SS) for x, y in shield_pts(cx, y0 + b * 1.2, y1 - b * 2.2, hw - b)], fill=255)
+              m2 = m2.resize((S, S), Image.LANCZOS)
+              panel = vgrad(S, (16, 30, 70), (6, 12, 30), int(y0), int(y1)); panel.putalpha(m2)
+              base = Image.alpha_composite(base, panel)
+              # pitch lines inside the crest (centre circle + half-way line)
+              pl = Image.new("RGBA", (S, S), (0, 0, 0, 0)); pd = ImageDraw.Draw(pl)
+              bcy = S * 0.355; br = int(S * 0.165)
+              pd.ellipse((cx - br * 1.55, bcy - br * 1.55, cx + br * 1.55, bcy + br * 1.55), outline=(90, 220, 200, 70), width=max(2, S // 170))
+              pd.line((cx - hw * 0.9, bcy, cx + hw * 0.9, bcy), fill=(90, 220, 200, 50), width=max(2, S // 170))
+              pl.putalpha(Image.composite(pl.getchannel("A"), Image.new("L", (S, S), 0), m2))
+              base = Image.alpha_composite(base, pl)
+              # football with neon glow
+              gb = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+              ImageDraw.Draw(gb).ellipse((cx - br * 1.15, bcy - br * 1.15, cx + br * 1.15, bcy + br * 1.15), fill=(80, 230, 200, 150))
+              base = Image.alpha_composite(base, gb.filter(ImageFilter.GaussianBlur(S / 40)))
+              base = Image.alpha_composite(base, soccer_ball((S, S), cx, bcy, br))
+              # "26" badge on lower part of crest
+              d = ImageDraw.Draw(base); f26 = font(int(S * 0.15)); t26 = "26"
+              w26 = d.textlength(t26, font=f26)
+              bx0, by0, bx1, by1 = cx - w26 / 2 - S * 0.04, S * 0.545, cx + w26 / 2 + S * 0.04, S * 0.545 + S * 0.15
+              d.rounded_rectangle((bx0, by0, bx1, by1), radius=S * 0.03, fill=(90, 255, 170, 255))
+              d.text((cx - w26 / 2, by0 + S * 0.0), t26, font=f26, fill=(4, 14, 30, 255))
+              # title
+              f = font(int(S * 0.15)); t = "FC HUB"
+              w = d.textlength(t, font=f); x, y = (S - w) / 2, S * 0.795
+              sh = Image.new("RGBA", (S, S), (0, 0, 0, 0)); ImageDraw.Draw(sh).text((x, y), t, font=f, fill=(70, 220, 190, 255))
               base = Image.alpha_composite(base, sh.filter(ImageFilter.GaussianBlur(S / 70)))
               d = ImageDraw.Draw(base); d.text((x, y), t, font=f, fill=(255, 255, 255, 255))
               return base
@@ -674,16 +723,16 @@ jobs:
           # required sce_sys/sce_module stub files: PS4 OS reports "corrupted data" at install
           # time if these are absent, even though a CI build never fails on a missing one.
           # Pull known-good copies from the same OpenOrbis toolchain's own sample project.
-          SAMPLE=$(find "$OO_PS4_TOOLCHAIN" -type d -name sce_sys -path '*sample*' 2>/dev/null | head -1)
+          SAMPLE=$(find "$OO_PS4_TOOLCHAIN" -type d -name sce_sys -path '*sample*' 2>/dev/null | head -1 || true)
           if [ -n "$SAMPLE" ]; then
             echo "using sample sce_sys at: $SAMPLE"
-            [ -f "$SAMPLE/about/right.sprx" ] && cp "$SAMPLE/about/right.sprx" pkg/sce_sys/about/right.sprx
-            SMOD=$(dirname "$SAMPLE")/sce_module
-            if [ -d "$SMOD" ]; then cp "$SMOD"/*.prx pkg/sce_module/ 2>/dev/null; fi
+            if [ -f "$SAMPLE/about/right.sprx" ]; then cp "$SAMPLE/about/right.sprx" pkg/sce_sys/about/right.sprx || true; fi
+            SMOD="$(dirname "$SAMPLE")/sce_module"
+            if [ -d "$SMOD" ]; then cp "$SMOD"/*.prx pkg/sce_module/ 2>/dev/null || true; fi
           else
             echo "WARNING: no sample sce_sys found in toolchain; right.sprx/sce_module stubs skipped"
           fi
-          rmdir pkg/sce_sys/about 2>/dev/null; rmdir pkg/sce_module 2>/dev/null  # drop if still empty
+          rmdir pkg/sce_sys/about 2>/dev/null || true; rmdir pkg/sce_module 2>/dev/null || true  # drop if still empty
           cp ../plugin-out/fchub.prx pkg/payload/fchub.prx 2>/dev/null || echo "WARNING: no PRX built, Install will report it missing"
           if [ -d ../repo/mods ]; then python3 ../tools/fchub_convert.py ../repo/mods pkg/mods; else echo -n > pkg/mods/redirect.txt; fi
           cd pkg && FILES=$(find . -type f ! -name '*.gp4' | sed 's|^\./||' | tr '\n' ' ')
