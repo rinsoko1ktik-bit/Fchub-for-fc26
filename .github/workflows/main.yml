@@ -94,17 +94,45 @@ jobs:
             if (strstr(b, "fchub.prx")) return; const char *L = "/data/GoldHEN/plugins/fchub.prx\n"; char *h = strstr(b, "[default]");
             if (h) { char *e = strchr(h, '\n'); int k = e ? (int)(e - b) + 1 : n; snprintf(o, sizeof o, "%.*s%s%s%s", k, b, e ? "" : "\n", L, b + k); } else snprintf(o, sizeof o, "%s[default]\n%s", b, L);
             f = fopen("/data/GoldHEN/plugins.ini", "wb"); if (f) { fwrite(o, 1, strlen(o), f); fclose(f); } }
+          #ifndef MODS_DIR
+          #define MODS_DIR "/data/fchub/mods"
+          #endif
+          static int has_dd(const char *s) { for (const char *p = s; *p; p++) if ((p == s || p[-1] == '/') && p[0] == '.' && p[1] == '.' && (p[2] == '/' || !p[2])) return 1; return 0; }
+          // .fifa4 pack: "FIFA4" ver(u8) count(u32le), then per file: pathlen(u16le) path size(u32le) data. Unpacks into MODS_DIR/<name>/ and appends redirect.txt lines.
+          static int unpack4(const char *pk, const char *name) {
+            static char buf[65536]; FILE *f = fopen(pk, "rb"); if (!f) return 0;
+            unsigned char h[10]; if (fread(h, 1, 10, f) != 10 || memcmp(h, "FIFA4", 5)) { fclose(f); return 0; }
+            unsigned n = h[6] | (h[7] << 8) | (h[8] << 16) | ((unsigned)h[9] << 24); int ok = 0;
+            FILE *rl = fopen(MODS_DIR "/redirect.txt", "ab");
+            for (unsigned i = 0; i < n; i++) {
+              unsigned char b[4]; char rel[512], dst[1024]; if (fread(b, 1, 2, f) != 2) break; unsigned pl = b[0] | (b[1] << 8);
+              if (pl == 0 || pl >= sizeof rel || fread(rel, 1, pl, f) != pl) break; rel[pl] = 0;
+              if (fread(b, 1, 4, f) != 4) break; unsigned long sz = b[0] | (b[1] << 8) | (b[2] << 16) | ((unsigned long)b[3] << 24);
+              int bad = rel[0] == '/' || has_dd(rel) || strchr(rel, '\\') != NULL; FILE *o = NULL;
+              snprintf(dst, sizeof dst, MODS_DIR "/%s/%s", name, rel);
+              if (!bad) { char dir[1024]; snprintf(dir, sizeof dir, "%s", dst); char *sl = strrchr(dir, '/'); if (sl) { *sl = 0; mkdirs(dir); } o = fopen(dst, "wb"); }
+              while (sz > 0) { size_t c = sz < sizeof buf ? (size_t)sz : sizeof buf, r = fread(buf, 1, c, f); if (r == 0) break; if (o) fwrite(buf, 1, r, o); sz -= r; }
+              if (o) fclose(o);
+              if (sz) { if (o) remove(dst); break; }   // truncated pack: drop the partial file, never register it
+              if (o) { if (rl) fprintf(rl, "%s\t%s\n", rel, dst); ok++; tick(rel); }
+            }
+            if (rl) fclose(rl); fclose(f); return ok; }
+          static int scan_packs(const char *dir) {
+            DIR *dp = opendir(dir); if (!dp) return 0; struct dirent *e; int n = 0;
+            while ((e = readdir(dp))) { size_t l = strlen(e->d_name); if (l < 7 || strcmp(e->d_name + l - 6, ".fifa4")) continue;
+              char a[512], nm[128]; snprintf(a, 512, "%s/%s", dir, e->d_name); snprintf(nm, 128, "%.*s", (int)(l - 6 > 100 ? 100 : l - 6), e->d_name); n += unpack4(a, nm); }
+            closedir(dp); return n; }
           static void do_install(void) {
             FILE *t = fopen("/app0/payload/fchub.prx", "rb"); if (!t) { snprintf(status, 200, "ERROR: fchub.prx is missing from this PKG (plugin build failed)."); return; } fclose(t);
             mkdirs("/data/GoldHEN/plugins"); tick("fchub.prx");
             if (cp("/app0/payload/fchub.prx", "/data/GoldHEN/plugins/fchub.prx")) { snprintf(status, 200, "ERROR: cannot write /data/GoldHEN/plugins"); return; }
             reg_plugin();
             mkdirs("/data/fchub/mods"); int n = tree("/app0/mods", "/data/fchub/mods");
-            int r = cp("/app0/mods/redirect.txt", "/data/fchub/mods/redirect.txt");
-            snprintf(status, 200, "DONE: plugin installed, %d mod files copied%s. Restart the game.", n, r ? "" : " (redirect.txt updated)"); }
+            int r = cp("/app0/mods/redirect.txt", "/data/fchub/mods/redirect.txt"); int np = scan_packs("/data/fchub/mods");
+            snprintf(status, 200, "DONE: plugin installed, %d mod files copied%s, %d from .fifa4 packs. Restart the game.", n, r ? "" : " (redirect.txt updated)", np); }
           int main(void) {
             SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK); SDL_Window *w = SDL_CreateWindow("FC Hub", 0, 0, W, H, 0);
-            R = SDL_CreateRenderer(w, -1, SDL_RENDERER_ACCELERATED); if (!R) R = SDL_CreateRenderer(w, -1, SDL_RENDERER_SOFTWARE); SDL_SetRenderDrawBlendMode(R, SDL_BLENDMODE_BLEND); SDL_JoystickOpen(0);
+            R = SDL_CreateRenderer(w, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC); if (!R) R = SDL_CreateRenderer(w, -1, SDL_RENDERER_SOFTWARE); SDL_SetRenderDrawBlendMode(R, SDL_BLENDMODE_BLEND); SDL_JoystickOpen(0);
             font_init(); logo_init(); bg_init(); SDL_AudioSpec sp; const char *f[2] = {"/app0/assets/startup.wav", "/app0/assets/select.wav"};
             int okw = 0; for (int i = 0; i < 2; i++) okw += SDL_LoadWAV(f[i], &sp, &wv[i], &wl[i]) != NULL;
             if (okw == 2) { sfx = SDL_OpenAudioDevice(NULL, 0, &sp, NULL, 0); if (sfx) SDL_PauseAudioDevice(sfx, 0); }
@@ -115,7 +143,7 @@ jobs:
                 if (e.type == SDL_JOYBUTTONDOWN) { snd(1);
                   if (e.jbutton.button == BTN_O) { if (scr == MENU) run = 0; else scr = MENU; }
                   if (e.jbutton.button == BTN_X && scr == MENU) { if (sel == 0) scr = INFO; else { installing = 1; copied = 0; draw(); do_install(); installing = 0; scr = DONE; } } } }
-              frames++; draw(); SDL_Delay(16); }
+              frames++; draw(); }
             SDL_Quit(); return 0; }
           FCHUB_EOF
           cat > app/Makefile <<'FCHUB_EOF'
@@ -255,6 +283,8 @@ jobs:
                       d = os.path.join(out, mod, rel); os.makedirs(os.path.dirname(d), exist_ok=True); shutil.copy2(os.path.join(root, f), d)
                       lines.append("%s\t/data/fchub/mods/%s/%s" % (rel, mod, rel))
           os.makedirs(out, exist_ok=True)
+          for f in os.listdir(src):
+              if f.lower().endswith(".fifa4") and os.path.isfile(os.path.join(src, f)): shutil.copy2(os.path.join(src, f), os.path.join(out, f)); print("pack copied:", f)
           open(os.path.join(out, "redirect.txt"), "w", newline="\n").write("\n".join(lines) + "\n")
           print("%d files packed" % len(lines))
           for s in skipped: print("SKIPPED (PC Frostbite/Frosty format, needs resource conversion):", s)
@@ -478,104 +508,102 @@ jobs:
           <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
           <style>
           :root{--bg:#05081a;--panel:#131b36;--accent:#5aa8ff;--text:#eef2ff;--muted:#9fb0d8;color-scheme:dark light}
-          @media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--bg:#f3f5fb;--panel:#ffffff;--text:#101424;--muted:#55608a}}
+          @media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--bg:#f3f5fb;--panel:#fff;--text:#101424;--muted:#55608a}}
           :root[data-theme="dark"]{--bg:#05081a;--panel:#131b36;--text:#eef2ff;--muted:#9fb0d8}
           *{box-sizing:border-box}
-          html,body{height:100%}
-          body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,system-ui,sans-serif;
-            padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-          body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:10}
-          header{position:sticky;top:env(safe-area-inset-top,0px);background:linear-gradient(135deg,#1a2550,#0a0f24);padding:22px 20px;z-index:5}
-          h1{margin:0;font-size:22px;background:linear-gradient(90deg,#8fc1ff,#5aa8ff);-webkit-background-clip:text;background-clip:text;color:transparent}
-          p.sub{margin:6px 0 0;color:var(--muted);font-size:13px}
-          main{max-width:640px;margin:0 auto;padding:18px}
-          .card{background:var(--panel);border-radius:16px;padding:18px;margin-bottom:16px;box-shadow:0 4px 20px rgba(0,0,0,.25)}
-          .drop{border:2px dashed #3a4a7a;border-radius:14px;padding:28px 16px;text-align:center;color:var(--muted);cursor:pointer}
-          .drop.active{border-color:var(--accent);color:var(--text)}
+          body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+          header{background:linear-gradient(135deg,#1a2550,#0a0f24);padding:20px}
+          h1{margin:0;font-size:22px;color:#8fc1ff}
+          p{margin:6px 0 0;color:var(--muted);font-size:13px;line-height:1.7}
+          main{max-width:640px;margin:0 auto;padding:16px}
+          .card{background:var(--panel);border-radius:16px;padding:16px;margin-bottom:14px}
+          label.pick{display:block;border:2px dashed #3a4a7a;border-radius:14px;padding:22px 12px;text-align:center;color:var(--muted);margin-top:10px}
           input[type=file]{display:none}
-          button{width:100%;padding:14px;border:none;border-radius:12px;background:var(--accent);color:#04101f;font-weight:700;font-size:15px;margin-top:10px}
+          input[type=text]{width:100%;padding:10px;border-radius:10px;border:1px solid #3a4a7a;background:transparent;color:var(--text);font-size:14px;direction:ltr}
+          button{width:100%;padding:13px;border:0;border-radius:12px;background:var(--accent);color:#04101f;font-weight:700;font-size:15px;margin-top:10px}
+          button.alt{background:#2b3a6b;color:var(--text)}
           button:disabled{opacity:.4}
-          .row{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);padding:4px 0}
-          .file-item{font-size:13px;padding:6px 10px;background:rgba(255,255,255,.04);border-radius:8px;margin-top:6px;word-break:break-all}
-          .file-item input{width:100%;background:transparent;border:none;color:var(--text);font-size:13px;font-family:monospace}
-          .badge{display:inline-block;background:#223466;color:#9fc3ff;border-radius:999px;padding:2px 10px;font-size:11px;margin-inline-start:6px}
-          .skip{color:#ffb199}
-          #log{font-size:12px;color:var(--muted);max-height:140px;overflow:auto;white-space:pre-wrap}
-          footer{text-align:center;color:var(--muted);font-size:12px;padding:20px}
+          #list,#log{font-size:12px;color:var(--muted);white-space:pre-wrap;word-break:break-all;max-height:200px;overflow:auto;direction:ltr;text-align:left}
           </style>
           </head>
           <body>
-          <header><h1>FC Hub Converter</h1><p class="sub">حوّل مجلد مود (أو ملفات) إلى صيغة redirect.txt لتطبيق FC Hub — يعمل كامل داخل المتصفح، بدون رفع أي ملف لأي سيرفر.</p></header>
+          <header><h1>FC Hub Converter</h1><p>١) فكّ ملف <b>.fifamod</b> (أو .zip / مجلد) &nbsp; ٢) ابنِ منه ملف <b>.fifa4</b> يقرأه تطبيق FC Hub على الـ PS4. كل شي يصير على جوالك بدون رفع.</p></header>
           <main>
             <div class="card">
-              <label class="drop" id="drop">
-                اضغط هنا لاختيار ملفات المود<br><span style="font-size:12px">(اختر كل ملفات المود دفعة وحدة، أو مجلد إذا متصفحك يدعمه)</span>
-                <input type="file" id="picker" multiple webkitdirectory directory>
-              </label>
-              <div class="row"><span>اسم المود</span><input id="modname" value="MyMod" style="background:transparent;border:1px solid #3a4a7a;border-radius:8px;color:var(--text);padding:6px 10px;text-align:left" dir="ltr"></div>
-              <div id="files"></div>
-              <div class="row" id="count" style="margin-top:10px"></div>
-              <button id="build" disabled>ابنِ redirect.txt + حزمة ZIP</button>
+              <label class="pick">اختر ملف مود (.fifamod / .zip / .fifa4)<input id="f1" type="file" multiple></label>
+              <label class="pick">أو اختر مجلد مود كامل<input id="f2" type="file" webkitdirectory multiple></label>
+              <p>اسم الحزمة (إنجليزي بدون مسافات)</p><input id="nm" type="text" value="mod">
+              <div id="list">لم يتم اختيار شي.</div>
+              <button id="bF" disabled>بناء .fifa4 (لتطبيق FC Hub)</button>
+              <button id="bZ" class="alt" disabled>تنزيل الملفات المفكوكة (ZIP)</button>
+              <button id="bR" class="alt" disabled>مجلد + redirect.txt (الطريقة القديمة)</button>
             </div>
-            <div class="card" id="result" style="display:none">
-              <div class="row"><b>النتيجة</b></div>
-              <div id="log"></div>
-              <button id="dl">تنزيل fchub_mod.zip</button>
-            </div>
-            <div class="card">
-              <div class="row"><b>ملاحظة مهمة</b></div>
-              <p style="font-size:13px;color:var(--muted)">هذه الأداة تربط كل ملف باسمه النسبي داخل المجلد كأنه مسار اللعبة نفسه. أنت المسؤول عن تسمية الملفات بنفس مسارات اللعبة الحقيقية (من مصادر مودينج اللعبة) قبل الرفع هنا. ملفات .fbmod/.fbproject لا تدعمها هذه الأداة لأنها تحتاج تحويل موارد Frostbite الخاص باللعبة على الكمبيوتر، وليس مجرد نسخ ملف.</p>
-            </div>
+            <div class="card"><div id="log"></div></div>
           </main>
-          <footer>FC Hub — يعمل بالكامل محلياً على جهازك.</footer>
           <script>
-          const picker = document.getElementById('picker'), drop = document.getElementById('drop');
-          const filesDiv = document.getElementById('files'), countDiv = document.getElementById('count');
-          const buildBtn = document.getElementById('build'), dlBtn = document.getElementById('dl');
-          const result = document.getElementById('result'), log = document.getElementById('log');
-          let chosen = []; let zipBlob = null;
-          const BAD_EXT = ['.fbmod', '.fbproject', '.exe', '.dll'];
-          drop.addEventListener('click', () => picker.click());
-          picker.addEventListener('change', () => {
-            chosen = Array.from(picker.files).map(f => ({ file: f, path: (f.webkitRelativePath || f.name).replace(/^[^/]*\//, '') || f.name }));
-            render();
-          });
-          function render(){
-            filesDiv.innerHTML = '';
-            let ok = 0, skipped = 0;
-            chosen.forEach((c, i) => {
-              const bad = BAD_EXT.some(e => c.path.toLowerCase().endsWith(e));
-              if (bad) skipped++; else ok++;
-              const div = document.createElement('div'); div.className = 'file-item';
-              div.innerHTML = (bad ? '<span class="skip">[skip] </span>' : '') +
-                '<input dir="ltr" value="'+c.path.replace(/"/g,'&quot;')+'" data-i="'+i+'">' + (bad ? '<span class="badge">Frostbite format</span>' : '');
-              filesDiv.appendChild(div);
-            });
-            filesDiv.querySelectorAll('input').forEach(inp => inp.addEventListener('input', e => { chosen[+e.target.dataset.i].path = e.target.value; }));
-            countDiv.textContent = chosen.length ? (ok + ' ملف سيُحزم، ' + skipped + ' متجاوز') : '';
-            buildBtn.disabled = ok === 0;
-            drop.classList.toggle('active', chosen.length > 0);
-          }
-          async function build(){
-            const mod = (document.getElementById('modname').value || 'MyMod').trim().replace(/[^A-Za-z0-9_-]/g,'_') || 'MyMod';
-            const zip = new JSZip(); const lines = []; let n = 0, skip = 0;
-            for (const c of chosen) {
-              if (BAD_EXT.some(e => c.path.toLowerCase().endsWith(e))) { skip++; continue; }
-              const data = await c.file.arrayBuffer();
-              zip.file(mod + '/' + c.path, data);
-              lines.push(c.path + '\t/data/fchub/mods/' + mod + '/' + c.path);
-              n++;
-            }
-            zip.file('redirect.txt', lines.join('\n') + '\n');
-            zipBlob = await zip.generateAsync({ type: 'blob' });
-            log.textContent = n + ' ملف مُحزّم في ' + mod + '/\n' + skip + ' ملف متجاوز (صيغة Frostbite للبيسي)\nانسخ محتوى الزيب إلى /data/fchub/mods/ على الجهاز، أو أضفه كمجلد mods/ في مستودع build.yml.';
-            result.style.display = 'block'; result.scrollIntoView({behavior:'smooth'});
-          }
-          buildBtn.addEventListener('click', () => { buildBtn.disabled = true; buildBtn.textContent = 'جارٍ البناء...'; build().finally(() => { buildBtn.disabled = false; buildBtn.textContent = 'ابنِ redirect.txt + حزمة ZIP'; }); });
-          dlBtn.addEventListener('click', () => {
-            if (!zipBlob) return;
-            const a = document.createElement('a'); a.href = URL.createObjectURL(zipBlob); a.download = 'fchub_mod.zip'; a.click();
-          });
+          const $=id=>document.getElementById(id);let E=[];
+          const log=s=>{$('log').textContent+=s+'\n'};
+          const san=p=>p.replace(/\\/g,'/').split('/').filter(s=>s&&s!=='.'&&s!=='..').join('/');
+          const kb=n=>n>1048576?(n/1048576).toFixed(1)+' MB':Math.ceil(n/1024)+' KB';
+          function save(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000)}
+          function fromF4(u){
+            if(u.length<10||String.fromCharCode(...u.subarray(0,5))!=='FIFA4')return null;
+            const dv=new DataView(u.buffer,u.byteOffset,u.byteLength),n=dv.getUint32(6,true),out=[];let p=10;
+            for(let i=0;i<n;i++){const pl=dv.getUint16(p,true);p+=2;const path=new TextDecoder().decode(u.subarray(p,p+pl));p+=pl;const sz=dv.getUint32(p,true);p+=4;out.push({path,data:u.subarray(p,p+sz)});p+=sz}
+            return out}
+          function toF4(es){
+            const te=new TextEncoder(),ps=es.map(e=>te.encode(e.path));let tot=10;es.forEach((e,i)=>tot+=2+ps[i].length+4+e.data.length);
+            const o=new Uint8Array(tot),dv=new DataView(o.buffer);o.set(te.encode('FIFA4'),0);o[5]=1;dv.setUint32(6,es.length,true);let p=10;
+            es.forEach((e,i)=>{dv.setUint16(p,ps[i].length,true);p+=2;o.set(ps[i],p);p+=ps[i].length;dv.setUint32(p,e.data.length,true);p+=4;o.set(e.data,p);p+=e.data.length});
+            return o}
+          async function fromZip(buf){
+            const tryLoad=async b=>{try{return await JSZip.loadAsync(b)}catch(e){return null}};
+            let z=await tryLoad(buf);
+            if(!z){const u=new Uint8Array(buf);let i=-1;for(let k=1;k<u.length-3;k++)if(u[k]===80&&u[k+1]===75&&u[k+2]===3&&u[k+3]===4){i=k;break}
+              if(i>0)z=await tryLoad(buf.slice(i))}
+            if(!z)return null;
+            const out=[];for(const n of Object.keys(z.files)){const f=z.files[n];if(!f.dir)out.push({path:n,data:await f.async('uint8array')})}
+            return out}
+          async function inflate(u){
+            try{const r=new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();const ch=[];let t=0;
+              try{for(;;){const x=await r.read();if(x.done)break;ch.push(x.value);t+=x.value.length;if(t>6e7)break}}catch(e){}
+              if(t<64)return null;const o=new Uint8Array(t);let q=0;for(const c of ch){o.set(c,q);q+=c.length}return o}catch(e){return null}}
+          async function carve(u){
+            const out=[];let tries=0;
+            for(let i=0;i<u.length-2&&out.length<400&&tries<4000;i++){
+              if(u[i]!==0x78||![0x01,0x5e,0x9c,0xda].includes(u[i+1]))continue;tries++;
+              const d=await inflate(u.subarray(i,Math.min(u.length,i+8e6)));
+              if(d){const ext=String.fromCharCode(...d.subarray(0,4))==='DDS '?'.dds':d[0]===0x89&&d[1]===0x50?'.png':'.bin';
+                out.push({path:'carved/blob_'+String(out.length+1).padStart(4,'0')+'_at'+i.toString(16)+ext,data:d});i+=31}}
+            return out}
+          function report(u){
+            const hex=[...u.subarray(0,32)].map(b=>b.toString(16).padStart(2,'0')).join(' ');
+            const s=new TextDecoder('latin1').decode(u.subarray(0,Math.min(u.length,2e6))).match(/[ -~]{6,}/g)||[];
+            log('الحجم: '+kb(u.length)+'\nأول 32 بايت: '+hex+'\nنصوص موجودة فيه:\n'+s.slice(0,40).join('\n'))}
+          async function load(files){
+            E=[];$('log').textContent='';$('list').textContent='جاري القراءة...';
+            const fs=[...files];if(!fs.length)return;
+            try{
+              if(fs.length>1||fs[0].webkitRelativePath){
+                for(const f of fs){const rp=f.webkitRelativePath?f.webkitRelativePath.split('/').slice(1).join('/'):f.name;E.push({path:rp,data:new Uint8Array(await f.arrayBuffer())})}
+                $('nm').value=(fs[0].webkitRelativePath||'mod').split('/')[0]||'mod'}
+              else{
+                const f=fs[0],buf=await f.arrayBuffer(),u=new Uint8Array(buf);$('nm').value=f.name.replace(/\.[^.]*$/,'')||'mod';
+                let r=fromF4(u);if(r){log('صيغة FIFA4 ✓')}
+                if(!r){r=await fromZip(buf);if(r)log('حاوية ZIP ✓ — تم فكها')}
+                if(!r){log('صيغة غير معروفة (ليست ZIP ولا FIFA4). أبحث عن بيانات مضغوطة بداخلها...');report(u);r=await carve(u);log(r.length?'استخرجت '+r.length+' قطعة مضغوطة (أسماؤها مؤقتة). الأسماء الأصلية غير معروفة.':'ما لقيت بيانات مضغوطة قابلة للاستخراج. أرسل هذا السجل للمطور.')}
+                E=r}
+              E=E.map(e=>({path:san(e.path),data:e.data})).filter(e=>e.path);
+            }catch(e){log('خطأ: '+e.message);E=[]}
+            const tot=E.reduce((a,e)=>a+e.data.length,0);
+            $('list').textContent=E.length?E.length+' ملف — '+kb(tot)+'\n'+E.slice(0,150).map(e=>e.path+'  ('+kb(e.data.length)+')').join('\n'):'لا توجد ملفات.';
+            ['bF','bZ','bR'].forEach(b=>$(b).disabled=!E.length)}
+          $('f1').onchange=e=>load(e.target.files);$('f2').onchange=e=>load(e.target.files);
+          const nm=()=>($('nm').value.replace(/[^A-Za-z0-9_-]/g,'')||'mod');
+          $('bF').onclick=()=>{const bad=E.filter(e=>/\.(exe|dll|fbmod|fbproject)$/i.test(e.path)).length;if(bad)log('تنبيه: '+bad+' ملف بصيغة PC (exe/dll/fbmod) داخل الحزمة، لن تفيد على الـ PS4.');
+            save(new Blob([toF4(E)]),nm()+'.fifa4');log('تم بناء '+nm()+'.fifa4 — ضعه في مجلد mods داخل الريبو أو في /data/fchub/mods ثم اضغط Install FC Hub.')};
+          $('bZ').onclick=async()=>{const z=new JSZip();E.forEach(e=>z.file(e.path,e.data));save(await z.generateAsync({type:'blob'}),nm()+'_unpacked.zip')};
+          $('bR').onclick=async()=>{const z=new JSZip(),n=nm(),L=[];E.forEach(e=>{z.file(n+'/'+e.path,e.data);L.push(e.path+'\t/data/fchub/mods/'+n+'/'+e.path)});z.file('redirect.txt',L.join('\n')+'\n');save(await z.generateAsync({type:'blob'}),n+'_redirect.zip')};
           </script>
           </body>
           </html>
@@ -634,6 +662,12 @@ jobs:
              phone: open the FC Hub Converter web tool) to generate `redirect.txt`.
           4. Copy the result into the `mods/` folder of this repo before building, or
              straight to `/data/fchub/mods/` on the console (FTP, or re-run Install).
+
+          ## .fifamod / .fifa4
+
+          Open the FC Hub Converter, pick your `.fifamod` (or .zip / folder): it unpacks it and
+          can build a `.fifa4` pack. Put the `.fifa4` in `mods/` (or `/data/fchub/mods/`), then
+          press Install FC Hub: the app unpacks it and writes the redirect lines for you.
 
           ## Important limits
 
@@ -721,7 +755,10 @@ jobs:
           chmod -R +x "$TC/bin/linux"
           echo "OO_PS4_TOOLCHAIN=$TC" >> $GITHUB_ENV
       - name: Build eboot
-        run: make -C app
+        run: |
+          echo "--- how the toolchain's own SDL2 sample creates its renderer (reference) ---"
+          grep -rn "SDL_CreateRenderer\|SDL_CreateWindow" "$OO_PS4_TOOLCHAIN"/samples 2>/dev/null | head -10 || true
+          make -C app
       - uses: actions/upload-artifact@v4
         with: { name: fchub-engine, path: app/build/eboot.bin }
       - name: Package PKG
