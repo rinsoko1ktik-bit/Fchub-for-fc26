@@ -46,16 +46,22 @@ jobs:
             for (; *s; s++) { int c = *s - 32; if (c < 0 || c > 95) c = 0; SDL_Rect q = {(c % 16) * 8, (c / 16) * 16, 8, 16}, d = {x, y, 8 * sc, 16 * sc}; SDL_RenderCopy(R, ftex, &q, &d); x += 8 * sc; } }
           static void rect(int x, int y, int w, int h, int r, int g, int b, int a) { SDL_SetRenderDrawColor(R, r, g, b, a); SDL_Rect q = {x, y, w, h}; SDL_RenderFillRect(R, &q); }
           static void snd(int i) { if (sfx && wv[i]) { SDL_ClearQueuedAudio(sfx); SDL_QueueAudio(sfx, wv[i], wl[i]); } }
+          static SDL_Texture *bgtex;
+          static void bg_init(void) {   // baked once: gradient + glows + stars (replaces ~400 draw calls per frame)
+            int bw = 960, bh = 540; SDL_Surface *sf = SDL_CreateRGBSurfaceWithFormat(0, bw, bh, 32, SDL_PIXELFORMAT_RGBA32); if (!sf) return;
+            Uint32 *p = sf->pixels; float bx[4] = {0.15f, 0.40f, 0.65f, 0.85f}, by[4] = {0.60f, 0.35f, 0.65f, 0.30f};
+            for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
+              float r = 5 + 6.0f * y / bh, g = 8 + 6.0f * y / bh, b = 22 + 14.0f * y / bh;
+              for (int i = 0; i < 4; i++) { float dx = (x - bx[i] * bw) / (bw * 0.26f), dy = (y - by[i] * bh) / (bh * 0.34f), d = 1 - (dx * dx + dy * dy); if (d > 0) { d *= d; r += d * (22 + i * 8); g += d * 34; b += d * (90 + i * 14); } }
+              p[y * bw + x] = 0xFF000000u | ((Uint32)fminf(b, 255) << 16) | ((Uint32)fminf(g, 255) << 8) | (Uint32)fminf(r, 255); }
+            for (int i = 0; i < 140; i++) { int x = (i * 977) % bw, y = (i * 613) % bh, c = 120 + (i % 3) * 55; p[y * bw + x] = 0xFF000000u | (255u << 16) | ((Uint32)c << 8) | (Uint32)c; }
+            bgtex = SDL_CreateTextureFromSurface(R, sf); SDL_FreeSurface(sf); }
           static void draw(void) {
             float t = now(); SDL_SetRenderDrawColor(R, 5, 8, 22, 255); SDL_RenderClear(R);
-            for (int i = 0; i < 4; i++) { int cx = (int)(W * (0.2f + 0.2f * i) + sinf(t * 0.2f + i) * 120), cy = (int)(H * 0.5f + cosf(t * 0.15f + i * 2) * 200);
-              for (int r = 380; r > 0; r -= 95) rect(cx - r, cy - r / 2, r * 2, r, 20 + i * 12, 40, 120 + i * 20, 14); }
-            for (int i = 0; i < 240; i++) { int l = 1 + i % 3, x = (i * 977) % W, y = (int)(i * 613 + t * 12 * l) % H, c = 90 + l * 50 + (int)(40 * sinf(t * 2 + i)); SDL_SetRenderDrawColor(R, c, c, 255, 255); SDL_RenderDrawPoint(R, x, y); }
-            float k = fminf(t / 1.2f, 1); int px = W - 330, py = 300;                      // orbiting planet (top-right)
-            if (ltex) { SDL_Rect lg = {px - 110, py - 110, 220, 220}; SDL_RenderCopy(R, ltex, NULL, &lg); } else rect(px - 50, py - 50, 100, 100, 110, 150, 255, 255);
-            for (int j = 0; j < 80; j++) { float a = t * 1.3f - j * 0.05f; SDL_SetRenderDrawColor(R, 80, 170, 255, (Uint8)(230 - j * 2.8f)); SDL_Rect q = {px + (int)(cosf(a) * 200 * k) - 3, py + (int)(sinf(a) * 70 * k) - 3, 6, 6}; SDL_RenderFillRect(R, &q); }
+            if (bgtex) SDL_RenderCopy(R, bgtex, NULL, NULL);
             int ua = (int)(255 * fminf(t / 0.8f, 1)); int pu = 200 + (int)(55 * sinf(t * 2));
             text(100, 70, 7, 120, 180, pu, ua, "FC HUB"); text(104, 190, 2, 150, 170, 220, ua, "FC 26 mod loader for GoldHEN"); text(104, 235, 2, 120, 200, 255, ua, "by zokii");
+            { char fb[48]; snprintf(fb, 48, "frame %d  t %.1f", frames, t); text(W - 420, H - 170, 2, 120, 140, 190, 255, fb); }
             if (installing) {
               rect(300, 420, 1320, 260, 24, 34, 80, 230); text(340, 450, 3, 255, 255, 255, 255, "Installing...");
               char b[120]; snprintf(b, 120, "%d files  %s", copied, cur); text(340, 530, 2, 180, 210, 255, 255, b);
@@ -73,7 +79,9 @@ jobs:
                 "Offline/single-player use only. Not affiliated with EA.", "Press O to go back."};
               for (int i = 0; i < 7; i++) text(200, 330 + i * 70, 2, 220, 230, 255, 255, L[i]);
             } else { rect(200, 420, 1500, 200, 24, 34, 80, 230); text(240, 470, 2, 255, 255, 255, 255, status); text(240, 560, 2, 150, 170, 220, 255, "Press O to go back."); }
-            { char fb[32]; snprintf(fb, 32, "f%d", frames); text(W - 240, H - 50, 2, 90, 110, 160, 255, fb); }
+            { float k = fminf(t / 1.2f, 1); int px = W - 330, py = 300;   // logo + orbit, drawn last so a failure here never hides the menu
+              if (ltex) { SDL_Rect lg = {px - 110, py - 110, 220, 220}; SDL_RenderCopy(R, ltex, NULL, &lg); }
+              for (int j = 0; j < 24; j++) { float a = t * 1.3f - j * 0.12f; SDL_SetRenderDrawColor(R, 80, 170, 255, (Uint8)(230 - j * 9)); SDL_Rect q = {px + (int)(cosf(a) * 200 * k) - 4, py + (int)(sinf(a) * 70 * k) - 4, 8, 8}; SDL_RenderFillRect(R, &q); } }
             SDL_RenderPresent(R); }
           static void tick(const char *n) { copied++; snprintf(cur, 80, "%s", n); SDL_PumpEvents(); draw(); }
           static void mkdirs(const char *p) { char b[512]; snprintf(b, 512, "%s", p); for (char *q = b + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(b, 0777); *q = '/'; } mkdir(b, 0777); }
@@ -97,7 +105,7 @@ jobs:
           int main(void) {
             SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK); SDL_Window *w = SDL_CreateWindow("FC Hub", 0, 0, W, H, 0);
             R = SDL_CreateRenderer(w, -1, SDL_RENDERER_ACCELERATED); if (!R) R = SDL_CreateRenderer(w, -1, SDL_RENDERER_SOFTWARE); SDL_SetRenderDrawBlendMode(R, SDL_BLENDMODE_BLEND); SDL_JoystickOpen(0);
-            font_init(); logo_init(); SDL_AudioSpec sp; const char *f[2] = {"/app0/assets/startup.wav", "/app0/assets/select.wav"};
+            font_init(); logo_init(); bg_init(); SDL_AudioSpec sp; const char *f[2] = {"/app0/assets/startup.wav", "/app0/assets/select.wav"};
             int okw = 0; for (int i = 0; i < 2; i++) okw += SDL_LoadWAV(f[i], &sp, &wv[i], &wl[i]) != NULL;
             if (okw == 2) { sfx = SDL_OpenAudioDevice(NULL, 0, &sp, NULL, 0); if (sfx) SDL_PauseAudioDevice(sfx, 0); }
             t0 = SDL_GetTicks() / 1000.0f; snd(0); SDL_Event e;
