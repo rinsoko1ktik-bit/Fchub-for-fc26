@@ -31,7 +31,7 @@ jobs:
           enum { MENU, INFO, DONE };
           static SDL_Renderer *R; static SDL_Texture *ftex; static SDL_AudioDeviceID sfx; static Uint8 *wv[2]; static Uint32 wl[2];
           static int scr = MENU, sel = 0, copied = 0, installing = 0, run = 1; static char status[200], cur[80]; static float t0, sw = 0;
-          static SDL_Texture *ltex;
+          static SDL_Texture *ltex; static int frames = 0;
           static void logo_init(void) {
             SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, LOGO_W, LOGO_H, 32, SDL_PIXELFORMAT_RGBA32);
             if (!s) return; memcpy(s->pixels, LOGO, LOGO_W * LOGO_H * 4);
@@ -49,7 +49,7 @@ jobs:
           static void draw(void) {
             float t = now(); SDL_SetRenderDrawColor(R, 5, 8, 22, 255); SDL_RenderClear(R);
             for (int i = 0; i < 4; i++) { int cx = (int)(W * (0.2f + 0.2f * i) + sinf(t * 0.2f + i) * 120), cy = (int)(H * 0.5f + cosf(t * 0.15f + i * 2) * 200);
-              for (int r = 380; r > 0; r -= 40) rect(cx - r, cy - r / 2, r * 2, r, 20 + i * 12, 40, 120 + i * 20, 6); }
+              for (int r = 380; r > 0; r -= 95) rect(cx - r, cy - r / 2, r * 2, r, 20 + i * 12, 40, 120 + i * 20, 14); }
             for (int i = 0; i < 240; i++) { int l = 1 + i % 3, x = (i * 977) % W, y = (int)(i * 613 + t * 12 * l) % H, c = 90 + l * 50 + (int)(40 * sinf(t * 2 + i)); SDL_SetRenderDrawColor(R, c, c, 255, 255); SDL_RenderDrawPoint(R, x, y); }
             float k = fminf(t / 1.2f, 1); int px = W - 330, py = 300;                      // orbiting planet (top-right)
             if (ltex) { SDL_Rect lg = {px - 110, py - 110, 220, 220}; SDL_RenderCopy(R, ltex, NULL, &lg); } else rect(px - 50, py - 50, 100, 100, 110, 150, 255, 255);
@@ -73,6 +73,7 @@ jobs:
                 "Offline/single-player use only. Not affiliated with EA.", "Press O to go back."};
               for (int i = 0; i < 7; i++) text(200, 330 + i * 70, 2, 220, 230, 255, 255, L[i]);
             } else { rect(200, 420, 1500, 200, 24, 34, 80, 230); text(240, 470, 2, 255, 255, 255, 255, status); text(240, 560, 2, 150, 170, 220, 255, "Press O to go back."); }
+            { char fb[32]; snprintf(fb, 32, "f%d", frames); text(W - 240, H - 50, 2, 90, 110, 160, 255, fb); }
             SDL_RenderPresent(R); }
           static void tick(const char *n) { copied++; snprintf(cur, 80, "%s", n); SDL_PumpEvents(); draw(); }
           static void mkdirs(const char *p) { char b[512]; snprintf(b, 512, "%s", p); for (char *q = b + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(b, 0777); *q = '/'; } mkdir(b, 0777); }
@@ -95,9 +96,10 @@ jobs:
             snprintf(status, 200, "DONE: plugin installed, %d mod files copied%s. Restart the game.", n, r ? "" : " (redirect.txt updated)"); }
           int main(void) {
             SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK); SDL_Window *w = SDL_CreateWindow("FC Hub", 0, 0, W, H, 0);
-            R = SDL_CreateRenderer(w, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC); SDL_SetRenderDrawBlendMode(R, SDL_BLENDMODE_BLEND); SDL_JoystickOpen(0);
+            R = SDL_CreateRenderer(w, -1, SDL_RENDERER_ACCELERATED); if (!R) R = SDL_CreateRenderer(w, -1, SDL_RENDERER_SOFTWARE); SDL_SetRenderDrawBlendMode(R, SDL_BLENDMODE_BLEND); SDL_JoystickOpen(0);
             font_init(); logo_init(); SDL_AudioSpec sp; const char *f[2] = {"/app0/assets/startup.wav", "/app0/assets/select.wav"};
-            for (int i = 0; i < 2; i++) SDL_LoadWAV(f[i], &sp, &wv[i], &wl[i]); sfx = SDL_OpenAudioDevice(NULL, 0, &sp, NULL, 0); if (sfx) SDL_PauseAudioDevice(sfx, 0);
+            int okw = 0; for (int i = 0; i < 2; i++) okw += SDL_LoadWAV(f[i], &sp, &wv[i], &wl[i]) != NULL;
+            if (okw == 2) { sfx = SDL_OpenAudioDevice(NULL, 0, &sp, NULL, 0); if (sfx) SDL_PauseAudioDevice(sfx, 0); }
             t0 = SDL_GetTicks() / 1000.0f; snd(0); SDL_Event e;
             while (run) {
               while (SDL_PollEvent(&e)) {
@@ -105,7 +107,7 @@ jobs:
                 if (e.type == SDL_JOYBUTTONDOWN) { snd(1);
                   if (e.jbutton.button == BTN_O) { if (scr == MENU) run = 0; else scr = MENU; }
                   if (e.jbutton.button == BTN_X && scr == MENU) { if (sel == 0) scr = INFO; else { installing = 1; copied = 0; draw(); do_install(); installing = 0; scr = DONE; } } } }
-              draw(); }
+              frames++; draw(); SDL_Delay(16); }
             SDL_Quit(); return 0; }
           FCHUB_EOF
           cat > app/Makefile <<'FCHUB_EOF'
@@ -451,7 +453,7 @@ jobs:
           import sys
           out = sys.argv[1] if len(sys.argv) > 1 else "src/logo.h"
           N = 160
-          im = Image.open("assets/icon0.png").convert("RGBA").resize((N, N), Image.LANCZOS)
+          im = Image.open("assets/icon0.png").convert("RGBA").crop((60, 14, 452, 406)).resize((N, N), Image.LANCZOS)  # shield only, no duplicate title text
           m = Image.new("L", (N * 4, N * 4), 0); ImageDraw.Draw(m).rounded_rectangle((0, 0, N * 4 - 1, N * 4 - 1), radius=N * 4 // 5 // 2, fill=255)
           im.putalpha(m.resize((N, N), Image.LANCZOS))
           with open(out, "w") as o:
