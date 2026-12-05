@@ -119,7 +119,7 @@ jobs:
           	mkdir -p build
           	clang $(CFLAGS) -o build/main.o src/main.c
           	ld.lld $(LDFLAGS) build/main.o -o build/helix.elf
-          	$(OO_PS4_TOOLCHAIN)/bin/linux/create-fself -in=build/helix.elf -out=build/eboot.bin --paid 0x3800000000000011
+          	$(OO_PS4_TOOLCHAIN)/bin/linux/create-fself -in=build/helix.elf -out=build/helix.oelf --eboot build/eboot.bin --paid 0x3800000000000011
           FCHUB_EOF
           cat > plugin/main.c <<'FCHUB_EOF'
           // FC Hub GoldHEN plugin: file redirection for FC 26 mods.
@@ -315,29 +315,56 @@ jobs:
                   d.ellipse((cx - i - k * r * 0.25, cy - i - k * r * 0.25, cx + i - k * r * 0.25, cy + i - k * r * 0.25),
                             fill=(int(70 + 150 * k), int(110 + 120 * k), int(255 - 30 * t), 255))
               return L
+          def pentagon(cx, cy, r, rot):
+              pts = []
+              for i in range(5):
+                  a = rot + i * 2 * math.pi / 5 - math.pi / 2
+                  pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+              return pts
+
+          def soccer_ball(size, cx, cy, r):
+              L = Image.new("RGBA", size, (0, 0, 0, 0)); d = ImageDraw.Draw(L)
+              # spherical shading: light upper-left, deep navy lower-right
+              for i in range(r, 0, -2):
+                  t = i / r
+                  lx, ly = cx - r * 0.35, cy - r * 0.35
+                  dist = ((cx - lx) ** 2 + (cy - ly) ** 2) ** 0.5
+                  c = (int(235 - 150 * t), int(242 - 130 * t), int(255 - 60 * t))
+                  d.ellipse((cx - i, cy - i, cx + i, cy + i), fill=c + (255,))
+              # classic pentagon pattern (simplified, legible at icon scale)
+              d.polygon(pentagon(cx, cy - r * 0.05, r * 0.34, 0.0), fill=(20, 26, 46, 255))
+              for i in range(5):
+                  a = i * 2 * math.pi / 5 - math.pi / 2
+                  px, py = cx + math.cos(a) * r * 0.62, cy - r * 0.05 + math.sin(a) * r * 0.62
+                  d.polygon(pentagon(px, py, r * 0.26, a + math.pi), fill=(20, 26, 46, 255))
+              d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(10, 14, 28, 255), width=max(2, r // 40))
+              # glossy highlight
+              hl = Image.new("RGBA", size, (0, 0, 0, 0))
+              ImageDraw.Draw(hl).ellipse((cx - r * 0.55, cy - r * 0.75, cx + r * 0.05, cy - r * 0.2), fill=(255, 255, 255, 110))
+              hl = hl.filter(ImageFilter.GaussianBlur(r / 12))
+              L.alpha_composite(hl)
+              return L
+
           def icon(S):
-              base = Image.new("RGBA", (S, S), (6, 9, 24, 255)); d = ImageDraw.Draw(base)
-              for r in range(int(S * 0.72), 0, -3):
-                  c = (int(14 + (S * 0.72 - r) * 0.11), int(26 + (S * 0.72 - r) * 0.2), int(70 + (S * 0.72 - r) * 0.42))
-                  d.ellipse((S / 2 - r, S * 0.42 - r, S / 2 + r, S * 0.42 + r), fill=c)
-              random.seed(7)
-              for _ in range(int(S * 0.25)):
-                  x, y = random.randrange(S), random.randrange(S); v = random.randrange(130, 255); d.point((x, y), fill=(v, v, 255, 255))
-              cx, cy = S / 2, S * 0.40
-              back = orbit_layer((S, S), cx, cy, S * 0.43, S * 0.13, -18, (60, 150, 255), max(3, S // 60))
-              base = Image.alpha_composite(base, back.filter(ImageFilter.GaussianBlur(S / 60)))
-              base = Image.alpha_composite(base, planet((S, S), cx, cy, int(S * 0.19)))
-              front = orbit_layer((S, S), cx, cy, S * 0.43, S * 0.13, -18, (170, 220, 255), max(2, S // 110))
+              base = Image.new("RGBA", (S, S), (5, 8, 20, 255)); d = ImageDraw.Draw(base)
+              for r in range(int(S * 0.75), 0, -3):
+                  f = 1 - r / (S * 0.75)
+                  c = (int(10 + f * 18), int(16 + f * 30), int(34 + f * 70))
+                  d.ellipse((S / 2 - r, S * 0.40 - r * 0.9, S / 2 + r, S * 0.40 + r * 0.9), fill=c)
+              cx, cy, r = S / 2, S * 0.40, int(S * 0.27)
+              ring = orbit_layer((S, S), cx, cy, S * 0.46, S * 0.12, -16, (70, 160, 255), max(3, S // 70))
+              base = Image.alpha_composite(base, ring.filter(ImageFilter.GaussianBlur(S / 160)))
+              ball = soccer_ball((S, S), cx, cy, r)
+              base = Image.alpha_composite(base, ball)
+              front = orbit_layer((S, S), cx, cy, S * 0.46, S * 0.12, -16, (190, 225, 255), max(2, S // 130))
               mask = Image.new("L", (S, S), 0); ImageDraw.Draw(mask).rectangle((0, int(cy), S, S), fill=255)
               front.putalpha(Image.composite(front.getchannel("A"), Image.new("L", (S, S), 0), mask))
               base = Image.alpha_composite(base, front)
-              d = ImageDraw.Draw(base); f = font(int(S * 0.20)); t = "FC HUB"
-              w = d.textlength(t, font=f); x, y = (S - w) / 2, S * 0.69
+              d = ImageDraw.Draw(base); f = font(int(S * 0.165)); t = "FC HUB"
+              w = d.textlength(t, font=f); x, y = (S - w) / 2, S * 0.76
               sh = Image.new("RGBA", (S, S), (0, 0, 0, 0)); ImageDraw.Draw(sh).text((x, y), t, font=f, fill=(70, 160, 255, 255))
-              base = Image.alpha_composite(base, sh.filter(ImageFilter.GaussianBlur(S / 55)))
+              base = Image.alpha_composite(base, sh.filter(ImageFilter.GaussianBlur(S / 70)))
               d = ImageDraw.Draw(base); d.text((x, y), t, font=f, fill=(255, 255, 255, 255))
-              f2 = font(int(S * 0.058)); t2 = "by zokii"; w2 = d.textlength(t2, font=f2)
-              d.text(((S - w2) / 2, S * 0.90), t2, font=f2, fill=(150, 190, 255, 255))
               return base
           big = icon(1024).resize((512, 512), Image.LANCZOS).convert("RGB"); big.save("assets/icon0.png")
           W, H = 1920, 1080
